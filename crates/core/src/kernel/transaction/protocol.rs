@@ -327,10 +327,12 @@ pub static INSTANCE: LazyLock<ProtocolChecker> = LazyLock::new(|| {
     #[cfg(feature = "datafusion")]
     {
         writer_features.insert(TableFeature::ChangeDataFeed);
-        writer_features.insert(TableFeature::Invariants);
         writer_features.insert(TableFeature::CheckConstraints);
         writer_features.insert(TableFeature::GeneratedColumns);
     }
+    // Without datafusion, delta-rs writes no data files: callers commit files they wrote themselves, and enforce column
+    // invariants. As for writer version 2 tables (see WRITER_V2), let them commit to tables that list 'invariants'.
+    writer_features.insert(TableFeature::Invariants);
     writer_features.insert(TableFeature::ColumnMapping);
     writer_features.insert(TableFeature::DeletionVectors);
     // writer_features.insert(TableFeature::IdentityColumns);
@@ -535,6 +537,35 @@ mod tests {
                 .can_commit(eager, &neutral_actions, &neutral_op)
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn test_can_commit_to_tables_with_invariants() {
+        let append_actions = vec![Action::Add(Add {
+            path: "test".to_string(),
+            data_change: true,
+            ..Default::default()
+        })];
+        let append_op = DeltaOperation::Write {
+            mode: SaveMode::Append,
+            partition_by: None,
+            predicate: None,
+        };
+
+        for protocol in [
+            ProtocolInner::new(1, 2),
+            ProtocolInner::new(1, 7).append_writer_features([TableFeature::Invariants]),
+            ProtocolInner::new(1, 7)
+                .append_writer_features([TableFeature::AppendOnly, TableFeature::Invariants]),
+        ] {
+            let actions = vec![
+                Action::Protocol(protocol.as_kernel()),
+                metadata_action(None).into(),
+            ];
+            let snapshot = DeltaTableState::from_actions(actions).await.unwrap();
+            let result = INSTANCE.can_commit(snapshot.snapshot(), &append_actions, &append_op);
+            assert!(result.is_ok(), "{result:?}");
+        }
     }
 
     #[tokio::test]
