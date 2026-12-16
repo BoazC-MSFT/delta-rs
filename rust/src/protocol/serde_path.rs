@@ -27,6 +27,8 @@ pub const _DELIMITER_BYTE: u8 = _DELIMITER.as_bytes()[0];
 const INVALID: &AsciiSet = &CONTROLS
     // The delimiter we are reserving for internal hierarchy
     // .add(DELIMITER_BYTE)
+    // RFC 2396 excludes the space from URIs and CONTROLS does not cover it (backport of delta-io/delta-rs#4624)
+    .add(b' ')
     // Characters AWS recommends avoiding for object keys
     // https://docs.aws.amazon.com/AmazonS3/latest/dev/UsingMetadata.html
     .add(b'\\')
@@ -85,5 +87,22 @@ mod tests {
             let decoded = decode_path(expected).unwrap();
             assert_eq!(decoded, raw);
         }
+    }
+
+    #[test]
+    fn test_encode_path_encodes_space() {
+        assert_eq!(
+            encode_path("city=New York/part 0.parquet"),
+            "city=New%20York/part%200.parquet"
+        );
+    }
+
+    #[test]
+    fn test_decode_path_accepts_unencoded_space() {
+        // Commits written before spaces were encoded have to keep decoding to the same path.
+        assert_eq!(
+            decode_path("city=New York/part-00000-abc.parquet").unwrap(),
+            "city=New York/part-00000-abc.parquet"
+        );
     }
 }
